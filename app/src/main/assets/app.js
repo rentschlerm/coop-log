@@ -86,7 +86,7 @@ function eggSheet(e) {
 function feedSheet(slot, f) {
   sheet({
     title: f ? 'Change this feeding' : 'Extra feeding',
-    fields: [['kg', 'Feed given, kg', 'number', f ? f.kg : mealKg(S, day)], ['t', 'Time', 'time', f ? f.t : stamp('12:00')]],
+    fields: [['kg', 'Feed given, kg', 'number', f ? f.kg : mealKg(S, day, S.cfg.split.length - 1)], ['t', 'Time', 'time', f ? f.t : stamp('12:00')]],
     save(v) {
       if (!(v.kg > 0)) return 'Enter the feed in kg.'; if (!v.t) return 'Enter a time.';
       change(() => { if (f) Object.assign(edit().feed.find(x => x.id === f.id), { kg: v.kg, t: v.t }); else edit().feed.push({ id: id(), slot, kg: v.kg, t: v.t }); }, 'Feeding saved');
@@ -96,18 +96,18 @@ function feedSheet(slot, f) {
 }
 function waterSheet(w) {
   sheet({
-    title: 'Change this container', fields: [['t', 'Time brought', 'time', w.t], ['L', 'Litres', 'number', w.L]],
+    title: 'Change this water', fields: [['L', 'Litres', 'number', w.L], ['t', 'Time given', 'time', w.t]],
     save(v) {
       if (!v.t) return 'Enter a time.'; if (!(v.L > 0)) return 'Enter the litres.';
       change(() => Object.assign(edit().water.find(x => x.id === w.id), { t: v.t, L: v.L }), 'Water saved');
     },
-    remove: () => change(() => drop(edit().water, w), 'Container removed')
+    remove: () => change(() => drop(edit().water, w), 'Water removed')
   });
 }
 function vitSheet() {
   const last = S.money.filter(m => m.k === 'vit').pop();
   sheet({
-    title: 'Vitamins given', fields: [['name', 'What you gave', 'text', last ? last.name : 'Vitamins'], ['t', 'Time', 'time', stamp(S.cfg.waterTime)]],
+    title: 'Vitamins given', fields: [['name', 'What you gave', 'text', last ? last.name : 'Vitamins'], ['t', 'Time', 'time', stamp(S.cfg.waterTimes[0])]],
     save(v) { if (!v.t) return 'Enter a time.'; change(() => edit().vit.push({ id: id(), name: v.name || 'Vitamins', t: v.t }), 'Vitamins saved'); }
   });
 }
@@ -162,20 +162,18 @@ function warnings() {
 function vToday() {
   const d = dayAt(S, day), hens = hensOn(S, day), eggs = eggsOn(S, day), rate = rateOn(S, day), bad = badOn(S, day), c = S.cfg;
   const isT = day === today(), avg = avgRate(S, shift(day, -1), 7), age = ageWeeks(S, day);
-  const stock = stockKg(S), left = feedDaysLeft(S, day), v = vitamins(S), need = Math.max(c.jugs, d.water.length);
+  const stock = stockKg(S), left = feedDaysLeft(S, day), v = vitamins(S);
   const meals = c.feedTimes.map((t, i) => {
-    const f = d.feed.find(x => x.slot === i), m = mealKg(S, day);
-    return `<div class="row"><span><b>${clock(t)} feeding</b><small>${f ? `${kg(f.kg)} at ${clock(f.t)}` : `${kg(m)} planned`}</small></span>` + (f
+    const f = d.feed.find(x => x.slot === i), m = mealKg(S, day, i);
+    return `<div class="row"><span><b>${clock(t)} feeding</b><small>${f ? `${kg(f.kg)} at ${clock(f.t)}` : `${n0(cageGrams(S, i))} g per cage of ${c.perCage}<br>${kg(m)} for all hens`}</small></span>` + (f
       ? `<button class="tick done" ${on(() => feedSheet(i, f))}>Fed, edit</button>`
       : `<button class="tick" ${on(() => change(() => edit().feed.push({ id: id(), slot: i, kg: m, t: stamp(t) }), 'Feeding saved'))}>Mark fed</button>`) + '</div>';
   }).join('') + d.feed.filter(f => f.slot < 0 || f.slot >= c.feedTimes.length).map(f =>
     `<div class="row"><span><b>Extra feeding</b><small>${kg(f.kg)} at ${clock(f.t)}</small></span><button class="tick done" ${on(() => feedSheet(f.slot, f))}>Fed, edit</button></div>`).join('');
-  const fill = () => change(() => edit().water.push({ id: id(), t: stamp(c.waterTime), L: c.jugL }), 'Water saved');
-  let jugs = '';
-  for (let i = 0; i < need; i++) {
-    const w = d.water[i];
-    jugs += `<button class="jug" ${on(w ? () => waterSheet(w) : fill)} aria-label="${w ? `Container ${i + 1}, brought ${clock(w.t)}. Change` : `Container ${i + 1}, not brought yet. Mark as brought`}">${jug(w)}${w ? clock(w.t) : 'Tap to fill'}</button>`;
-  }
+  const fill = (slot, t) => () => change(() => edit().water.push({ id: id(), slot, t: stamp(t), L: c.jugL }), 'Water saved');
+  const jugBtn = (w, f, name) => `<button class="jug" ${on(f)} aria-label="${name}, ${w ? `${w.L} litres given at ${clock(w.t)}. Change` : 'not given yet. Mark as given'}">${jug(w)}${name}<small>${w ? `${w.L} L at ${clock(w.t)}` : `Tap, ${c.jugL} L`}</small></button>`;
+  const jugs = c.waterTimes.map((t, i) => { const w = d.water.find(x => x.slot === i); return jugBtn(w, w ? () => waterSheet(w) : fill(i, t), clock(t)); }).join('') +
+    d.water.filter(w => w.slot < 0 || w.slot >= c.waterTimes.length).map(w => jugBtn(w, () => waterSheet(w), 'Extra')).join('');
   const lines = d.vit.map(x => [`${esc(x.name)}`, `Given ${clock(x.t)}`, () => change(() => drop(edit().vit, x), 'Removed')])
     .concat(S.flock.filter(f => f.d === day).map(f => [`${plural(Math.abs(f.n), 'hen')} ${whyText[f.why]}`, '', () => change(() => drop(S.flock, f), 'Removed')]));
   return `<div class="top"><button aria-label="Day before" ${on(() => { day = shift(day, -1); draw(); })}>${arrow('l')}</button><h1>${dayName(day)}</h1>
@@ -190,8 +188,8 @@ function vToday() {
   </section>${warnings()}
   <section><h2>Feeding</h2>${meals}<button class="btn o" style="margin-top:14px" ${on(() => feedSheet(-1))}>Add an extra feeding</button></section>
   <section><h2>Water</h2><div class="jugs">${jugs}</div>
-    <p>${n0(litresOn(S, day))} L brought. ${plural(hens, 'hen')} can drink about ${n0(hens * WATER_MILD)} L on a mild day and ${n0(hens * WATER_HOT)} L when it reaches 32 °C.</p>
-    ${d.water.length >= c.jugs ? `<button class="btn w" style="margin-top:14px" ${on(fill)}>Add an extra container</button>` : ''}</section>
+    <p>${n0(litresOn(S, day))} L given of ${n0(c.jugL * c.waterTimes.length)} L planned. ${plural(hens, 'hen')} can drink about ${n0(hens * WATER_MILD)} L on a mild day and ${n0(hens * WATER_HOT)} L when it reaches 32 °C.</p>
+    <button class="btn o" style="margin-top:14px" ${on(fill(-1, '12:00'))}>Add extra water, ${c.jugL} L</button></section>
   ${isT ? `<section><h2>Supplies</h2>
     <button class="row" ${on(stockSheet)}><span><b>Feed</b><small>${stock === null ? 'Tap to enter how much you have' : stock <= 0 ? 'Empty by the records. Tap to correct it, or record a purchase in Money' : `${kg(stock)} left, enough for ${span(left)}`}</small>
       ${stock === null ? '' : `<span class="gauge" style="display:block"><i style="width:${Math.min(100, Math.max(0, stock / Math.max(c.sackKg * 2, stock) * 100))}%"></i></span>`}</span></button>
@@ -289,10 +287,14 @@ const setupFields = first => {
   return [
     ['hens', 'Hens now', 'number', hensOn(S, t), first ? '' : 'Only to correct a mistake. If hens died, were sold or added, use Today, Hens changed.', 'inputmode="numeric"'],
     ['hatch', 'Hatch date, if you know it', 'date', c.hatch, 'Shows their age. Most hens start laying at 18 to 20 weeks.', `max="${t}"`],
-    ['f0', 'First feeding', 'time', c.feedTimes[0]], ['f1', 'Second feeding', 'time', c.feedTimes[1] || '', 'Leave empty if you feed once a day.'], ['f2', 'Third feeding', 'time', c.feedTimes[2] || '', 'Leave empty if you feed twice.'],
+    ['perCage', 'Hens in one cage', 'number', c.perCage, '', 'inputmode="numeric"'],
     ['gram', 'Feed per hen per day, grams', 'number', c.gram, 'Laying hens usually eat 100 to 150 g.'],
+    ['f0', 'First feeding', 'time', c.feedTimes[0]], ['s0', 'First feeding, % of the day', 'number', c.split[0]],
+    ['f1', 'Second feeding', 'time', c.feedTimes[1] || '', 'Leave empty if you feed once a day.'], ['s1', 'Second feeding, % of the day', 'number', c.split[1] || ''],
+    ['f2', 'Third feeding', 'time', c.feedTimes[2] || '', 'Leave empty if you feed twice.'], ['s2', 'Third feeding, % of the day', 'number', c.split[2] || ''],
     ['sackKg', 'One sack of feed, kg', 'number', c.sackKg], ['sackPrice', `Price per sack, ${esc(c.currency)}`, 'number', c.sackPrice],
-    ['jugs', 'Water containers per day', 'number', c.jugs, '', 'inputmode="numeric"'], ['jugL', 'One container, litres', 'number', c.jugL, 'A big blue water container is usually about 19 to 20 L.'], ['waterTime', 'Water time', 'time', c.waterTime],
+    ['jugL', 'Water each time, litres', 'number', c.jugL], ['w0', 'First water', 'time', c.waterTimes[0]],
+    ...['Second', 'Third', 'Fourth'].map((n, i) => ['w' + (i + 1), n + ' water', 'time', c.waterTimes[i + 1] || '', i ? '' : 'Leave the ones you do not use empty.']),
     ['eggTime', 'Egg collecting time', 'time', c.eggTime], ['trayPrice', `You sell a tray of 30 for, ${esc(c.currency)}`, 'number', c.trayPrice || '', 'Leave empty if you do not sell yet.'],
     ['currency', 'Currency sign', 'text', c.currency, '', 'maxlength="4"']
   ];
@@ -300,15 +302,20 @@ const setupFields = first => {
 function applySetup(v) {
   const c = S.cfg;
   if (!whole(v.hens) || !v.hens) return 'Enter how many hens you have.';
-  if (!v.f0) return 'Enter the first feeding time.';
-  if (!v.waterTime || !v.eggTime) return 'Enter the water and egg times.';
+  if (!whole(v.perCage) || !v.perCage) return 'Enter how many hens are in one cage.';
+  const meals = [0, 1, 2].filter(i => v['f' + i]).map(i => [v['f' + i], v['s' + i]]).sort((a, b) => a[0] < b[0] ? -1 : 1);
+  const water = [0, 1, 2, 3].map(i => v['w' + i]).filter(Boolean).sort();
+  if (!meals.length) return 'Enter a feeding time.';
+  if (meals.some(m => !(m[1] > 0)) || Math.abs(sum(meals, m => m[1]) - 100) > 0.01) return 'The feeding percentages must add up to 100.';
+  if (new Set(meals.map(m => m[0])).size < meals.length || new Set(water).size < water.length) return 'Two feedings or two waters have the same time.';
+  if (!water.length || !v.eggTime) return 'Enter the water and egg times.';
   if (!(v.gram > 0) || !(v.sackKg > 0) || !(v.sackPrice >= 0)) return 'Check the feed amount, sack size and price.';
-  if (!whole(v.jugs) || !v.jugs || v.jugs > 12 || !(v.jugL > 0)) return 'Check the water containers. You can have 1 to 12.';
+  if (!(v.jugL > 0)) return 'Enter the litres you give each time.';
   if (v.hatch && v.hatch > today()) return 'The hatch date cannot be in the future.';
   if (v.trayPrice < 0) return 'Check the tray price.';
   c.hens += v.hens - hensOn(S, today());
-  Object.assign(c, { hatch: v.hatch, gram: v.gram, sackKg: v.sackKg, sackPrice: v.sackPrice, jugs: v.jugs, jugL: v.jugL, waterTime: v.waterTime, eggTime: v.eggTime, trayPrice: v.trayPrice || 0, currency: v.currency || '₱',
-    feedTimes: [...new Set([v.f0, v.f1, v.f2].filter(Boolean))].sort() });
+  Object.assign(c, { hatch: v.hatch, gram: v.gram, sackKg: v.sackKg, sackPrice: v.sackPrice, perCage: v.perCage, jugL: v.jugL, waterTimes: water, eggTime: v.eggTime, trayPrice: v.trayPrice || 0, currency: v.currency || '₱',
+    feedTimes: meals.map(m => m[0]), split: meals.map(m => m[1]) });
 }
 const saveSetup = f => {
   const v = Object.fromEntries([...f.elements].filter(e => e.name).map(e => [e.name, e.type === 'number' ? (e.value === '' ? NaN : Number(e.value)) : e.value.trim()]));

@@ -17,11 +17,12 @@ function newState() {
     v: 1, ready: false, nextId: 1,
     cfg: {
       hens: 190, hatch: '', gram: 110, sackKg: 50, sackPrice: 1800, trayPrice: 0, currency: '₱',
-      jugL: 20, jugs: 3, feedTimes: ['06:00', '16:00'], waterTime: '06:30', eggTime: '16:30', remind: false
+      perCage: 4, jugL: 16, waterTimes: ['06:00', '12:00', '16:00'], feedTimes: ['06:00', '16:00'], split: [60, 40], eggTime: '16:30', remind: false
     },
     stockAdj: null, vitOut: '', days: {}, flock: [], money: []
   };
 }
+const evenSplit = n => n === 1 ? [100] : n === 2 ? [60, 40] : [40, 30, 30];
 const blankDay = () => ({ feed: [], water: [], eggs: [], vit: [], note: '' });
 const dayAt = (S, k) => S.days[k] || blankDay();
 
@@ -61,7 +62,9 @@ function eggsOnHand(S, k) {
 
 /* feed */
 const dailyKg = (S, k) => hensOn(S, k) * S.cfg.gram / 1000;
-const mealKg = (S, k) => r1(dailyKg(S, k) / Math.max(1, S.cfg.feedTimes.length));
+const mealKg = (S, k, i) => r1(dailyKg(S, k) * S.cfg.split[i] / 100);
+/* Grams to put in front of one full cage at feeding i. */
+const cageGrams = (S, i) => Math.round(S.cfg.gram * S.cfg.perCage * S.cfg.split[i] / 100);
 const fedOn = (S, k) => sum(dayAt(S, k).feed, f => f.kg);
 const kgPrice = S => S.cfg.sackKg ? S.cfg.sackPrice / S.cfg.sackKg : 0;
 const flow = S => sum(S.money.filter(m => m.k === 'feed'), m => m.kg) - sum(Object.keys(S.days), k => fedOn(S, k));
@@ -109,12 +112,12 @@ function vitamins(S) {
 /* What the phone needs to ring the reminders, including what is already done today. */
 function reminders(S, today) {
   const c = S.cfg, day = dayAt(S, today), hens = hensOn(S, today), left = feedDaysLeft(S, today);
-  const list = c.feedTimes.map((t, i) => ({ id: 'feed' + i, time: t, title: 'Time to feed the hens', text: `${hens} hens, about ${mealKg(S, today)} kg of feed.` }));
-  list.push({ id: 'water', time: c.waterTime, title: 'Water for the hens', text: `Bring ${c.jugs} ${c.jugs === 1 ? 'container' : 'containers'}.` });
+  const list = c.feedTimes.map((t, i) => ({ id: 'feed' + i, time: t, title: 'Time to feed the hens', text: `${cageGrams(S, i)} g per cage of ${c.perCage}. ${mealKg(S, today, i)} kg for all ${hens} hens.` }));
+  c.waterTimes.forEach((t, i) => list.push({ id: 'water' + i, time: t, title: 'Water for the hens', text: `Bring ${c.jugL} L.` }));
   list.push({ id: 'eggs', time: c.eggTime, title: 'Collect and count the eggs',
     text: left !== null && left < 2 ? 'Feed is running low too. Buy a sack soon.' : 'Write down the count while you are there.' });
   const done = day.feed.filter(f => f.slot >= 0).map(f => 'feed' + f.slot);
-  if (day.water.length >= c.jugs) done.push('water');
+  day.water.forEach(w => { if (w.slot >= 0) done.push('water' + w.slot); });
   if (day.eggs.length) done.push('eggs');
   return { on: c.remind, list, date: today, done };
 }
@@ -140,19 +143,24 @@ function restore(text) {
   const arr = v => (Array.isArray(v) ? v : []).filter(x => x && typeof x === 'object'), tm = v => T.test(v) ? v : '00:00';
   for (const k in S.cfg) {
     const v = o.cfg[k];
-    if (k === 'feedTimes') { const l = (Array.isArray(v) ? v : []).filter(t => T.test(t)).slice(0, 4); if (l.length) S.cfg[k] = l; }
+    if (k === 'feedTimes' || k === 'waterTimes') { const l = (Array.isArray(v) ? v : []).filter(t => T.test(t)).slice(0, k === 'feedTimes' ? 3 : 4); if (l.length) S.cfg[k] = l; }
+    else if (k === 'split') continue;
     else if (typeof v === typeof S.cfg[k] && (typeof v !== 'number' || (Number.isFinite(v) && v >= 0))) S.cfg[k] = v;
   }
   if (!D.test(S.cfg.hatch)) S.cfg.hatch = '';
-  ['waterTime', 'eggTime'].forEach(k => { S.cfg[k] = tm(S.cfg[k]); });
-  S.cfg.jugs = Math.min(12, Math.max(1, Math.round(S.cfg.jugs)));
+  S.cfg.eggTime = tm(S.cfg.eggTime);
+  if (!S.cfg.perCage) S.cfg.perCage = 4;
+  const n = S.cfg.feedTimes.length, sp = o.cfg.split;
+  S.cfg.split = Array.isArray(sp) && sp.length === n && sp.every(x => Number.isFinite(x) && x > 0) && Math.abs(sum(sp, x => x) - 100) < 0.01 ? sp.slice() : evenSplit(n);
+  // Records from the first version had one water time and a guessed 20 L container.
+  if (!Array.isArray(o.cfg.waterTimes) && S.cfg.jugL === 20) S.cfg.jugL = 16;
   let id = 1;
   for (const k of Object.keys(o.days)) {
     if (!D.test(k) || !o.days[k]) continue;
     const d = o.days[k];
     S.days[k] = {
       feed: arr(d.feed).map(f => ({ id: id++, t: tm(f.t), slot: num(f.slot, -1), kg: num(f.kg) })),
-      water: arr(d.water).map(w => ({ id: id++, t: tm(w.t), L: num(w.L) })),
+      water: arr(d.water).map((w, i) => ({ id: id++, slot: num(w.slot, i), t: tm(w.t), L: num(w.L) })),
       eggs: arr(d.eggs).map(e => ({ id: id++, t: tm(e.t), n: num(e.n), bad: num(e.bad) })),
       vit: arr(d.vit).map(v => ({ id: id++, t: tm(v.t), name: str(v.name) })), note: str(d.note)
     };

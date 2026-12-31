@@ -19,12 +19,14 @@ with sync_playwright() as p:
     g.click('text=Start using Coop Log'); assert ev('S.ready')
     g.clock.run_for(6000)
     shot('empty', True)
-    # feeding, water
-    g.click('.tick >> nth=0'); assert ev("fedOn(S,day)") == 10.5 and ev('cfg.done') == ['feed0']
+    # feeding, water: 190 x 110 g, 60/40, cages of 4
+    assert ev("[0,1].map(i=>mealKg(S,day,i))") == [12.5, 8.4] and ev("[0,1].map(i=>cageGrams(S,i))") == [264, 176]
+    assert '264 g per cage of 4' in g.inner_text('#app')
+    g.click('.tick >> nth=0'); assert ev("fedOn(S,day)") == 12.5 and ev('cfg.done') == ['feed0']
     g.click('#toast button'); assert ev("fedOn(S,day)") == 0
     g.click('.tick >> nth=0')
     for i in range(3): g.click(f'.jug >> nth={i}')
-    assert ev('litresOn(S,day)') == 60 and 'water' in ev('cfg.done')
+    assert ev('litresOn(S,day)') == 48 and {'water0', 'water1', 'water2'} <= set(ev('cfg.done'))
     assert '40 L on a mild day and 76 L' in g.inner_text('#app')
     g.click('.jug >> nth=0'); g.fill('[name=t]', '06:12'); g.click('dialog [type=submit]'); assert '6:12 AM' in g.inner_text('.jugs')
     # eggs, in two rounds, with a bad entry refused
@@ -36,7 +38,7 @@ with sync_playwright() as p:
     # stock: 2 sacks counted now, then a purchase
     g.click('text=Tap to enter how much'); g.fill('[name=sacks]', '2'); g.fill('[name=loose]', '5'); g.click('dialog [type=submit]')
     assert near(ev('stockKg(S)'), 105) and 'about 5 days' in g.inner_text('#app')
-    g.click('.tick:has-text("Mark fed")'); assert near(ev('stockKg(S)'), 94.5)
+    g.click('.tick:has-text("Mark fed")'); assert near(ev('stockKg(S)'), 96.6)
     g.click('text=Hens changed'); g.fill('[name=n]', '1'); g.click('dialog [type=submit]'); assert ev('hensOn(S,day)') == 189 and ev("hensOn(S,'2026-12-30')") == 190
     g.click('#toast button'); assert ev('hensOn(S,day)') == 190
     g.click('text=Ran out'); assert 'Vitamins have run out' in g.inner_text('#app')
@@ -59,7 +61,8 @@ with sync_playwright() as p:
     g.clock.run_for(6000); shot('money', True)
     g.click('nav >> text=History'); assert '<b>afternoon' in g.inner_text('#app'); shot('history', True)
     # setup: correcting the count, reminders, files
-    g.click('nav >> text=Setup'); g.click('[role=switch]'); g.clock.run_for(50); assert ev('cfg.on') and [r['time'] for r in ev('cfg.list')] == ['06:00', '16:00', '06:30', '16:30']
+    g.click('nav >> text=Setup'); g.click('[role=switch]'); g.clock.run_for(50); assert ev('cfg.on') and [r['time'] for r in ev('cfg.list')] == ['06:00', '16:00', '06:00', '12:00', '16:00', '16:30']
+    g.fill('[name=s0]', '70'); g.click('text=Save setup'); assert 'add up to 100' in g.inner_text('form .err'); g.fill('[name=s0]', '60')
     g.fill('[name=hens]', '188'); g.fill('[name=hatch]', '2026-08-13'); g.click('text=Save setup'); assert ev('hensOn(S,today())') == 188 and ev('ageWeeks(S,today())') == 20
     g.clock.run_for(6000); shot('setup', True)
     g.click('button:has-text("Save a backup")'); g.click('button:has-text("Export daily")'); back, table = ev('files[0][1]'), ev('files[1][1]')
@@ -71,6 +74,10 @@ with sync_playwright() as p:
     g.click('nav >> text=Today'); g.clock.set_system_time(T0 + timedelta(hours=10)); ev('onShow()'); assert ev('day') == '2027-01-01' and ev('cfg.done') == []
     g.reload(); assert ev("eggsOn(S,'2026-12-31')") == 148
     assert ev('handleBack()') is False; g.click('nav >> text=Money'); assert ev('handleBack()') is True
+    # records saved by version 101 carry over
+    o = ev("""()=>{const s=newState();s.ready=true;delete s.cfg.waterTimes;delete s.cfg.split;delete s.cfg.perCage;Object.assign(s.cfg,{jugs:3,jugL:20,waterTime:'06:30'});
+      s.days['2026-12-31']={...blankDay(),water:[{id:1,t:'06:30',L:20},{id:2,t:'06:31',L:20}],eggs:[{id:3,t:'16:30',n:150,bad:0}]};const r=restoreOwn(JSON.stringify(s));return[r.ready,r.cfg.jugL,r.cfg.waterTimes.length,r.cfg.split,r.days['2026-12-31'].water.map(w=>[w.slot,w.L]),eggsOn(r,'2026-12-31')]}""")
+    assert o == [True, 16, 3, [60, 40], [[0, 20], [1, 20]], 150], o
     # overselling and an empty store never leave a debt behind
     r = ev("""()=>{const s=newState();s.days['2026-01-01']={...blankDay(),eggs:[{id:1,t:'01:00',n:10,bad:0}],feed:[{id:2,slot:0,t:'01:00',kg:30}]};s.money.push({k:'sale',d:'2026-01-02',qty:50,amt:1});
       s.days['2026-01-03']={...blankDay(),eggs:[{id:3,t:'01:00',n:7,bad:2}]};const a=eggsOnHand(s,'2026-01-03');setStock(s,0);s.days['2026-01-03'].feed.push({id:4,slot:0,t:'01:00',kg:20});buyFeed(s,{k:'feed',d:'2026-01-03',kg:50,amt:1,qty:1});return[a,stockKg(s)]}""")
