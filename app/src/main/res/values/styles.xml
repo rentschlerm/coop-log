@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="icon_bg">#7D3219</color>
+    <style name="CoopTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/icon_bg</item>
+        <item name="android:statusBarColor">#642612</item>
+        <item name="android:navigationBarColor">#000000</item>
+        <item name="android:colorAccent">#7D3219</item>
+    </style>
+</resources>
