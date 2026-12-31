@@ -155,9 +155,11 @@ function warnings() {
   if (day !== today()) return '';
   const w = [], d = diedBetween(S, shift(day, -2), day), fall = layingDrop(S, day);
   if (d >= 3) w.push([`${plural(d, 'hen')} died in three days`, 'Keep sick hens apart from the rest, wash your hands and boots after the coop, and report it to a vet or your local agriculture office today.']);
-  if (fall) w.push([`Laying fell from ${pct(fall.from)} to ${pct(fall.to)}`, 'Check that every cage gets water first. Then look at feed, heat, and any hen that looks unwell.']);
+  if (fall) w.push([`Laying fell from ${pct(fall.from)} to ${pct(fall.to)}`, 'Check that every cage gets water first. Then look at feed, heat, and any hen that looks unwell.', 1]);
+  const low = avgRate(S, shift(day, -1), 7), age = ageWeeks(S, day);
+  if (!fall && low.days >= 3 && low.rate < .8 && (age === null || (age >= 24 && age <= 72))) w.push([`Laying is at ${pct(low.rate)} this week`, 'Check light, water and heat first. The full list is in Care.', 1]);
   if (S.vitOut) w.push(['Vitamins have run out', `Marked empty ${dayName(S.vitOut).replace('Today', 'today').replace('Yesterday', 'yesterday')}. Record the purchase in Money when you buy more.`]);
-  return w.map(([a, b]) => `<section class="warn"><h2>${a}</h2><p>${b}</p></section>`).join('');
+  return w.map(([a, b, link]) => `<section class="warn"><h2>${a}</h2><p>${b}</p>${link ? `<button class="btn o" style="margin-top:12px;background:#fff" ${on(() => go('care'))}>Open the checklist</button>` : ''}</section>`).join('');
 }
 function vToday() {
   const d = dayAt(S, day), hens = hensOn(S, day), eggs = eggsOn(S, day), rate = rateOn(S, day), bad = badOn(S, day), c = S.cfg;
@@ -195,13 +197,45 @@ function vToday() {
       ${stock === null ? '' : `<span class="gauge" style="display:block"><i style="width:${Math.min(100, Math.max(0, stock / Math.max(c.sackKg * 2, stock) * 100))}%"></i></span>`}</span></button>
     <div class="row"><span><b>Vitamins</b><small>${S.vitOut ? 'Run out' : v.last ? `Last bought ${dateText(v.last)}${v.lasted ? `. The one before lasted ${plural(v.lasted, 'day')}` : ''}` : 'No purchase recorded yet'}</small></span>
       ${S.vitOut ? `<button class="tick" ${on(() => buySheet('vit'))}>Bought</button>` : `<button class="tick done" ${on(() => change(() => { S.vitOut = day; }, 'Marked as run out'))}>Ran out</button>`}</div></section>` : ''}
+  ${isT ? careToday() : ''}
   <section><h2>Also ${isT ? 'today' : 'this day'}</h2>
     ${lines.map(([a, b, f]) => `<div class="row"><span><b>${a}</b>${b ? `<small>${b}</small>` : ''}</span><button class="soft" ${on(f)}>Remove</button></div>`).join('')}
     ${d.note ? `<button class="row" ${on(noteSheet)}><span>${esc(d.note)}</span></button>` : ''}
     <div class="pair"><button class="btn o" ${on(vitSheet)}>Gave vitamins</button><button class="btn o" ${on(flockSheet)}>Hens changed</button></div>
     ${d.note ? '' : `<button class="btn o" style="margin-top:10px" ${on(noteSheet)}>Write a note</button>`}</section>`;
 }
+function careToday() {
+  const t = today(), l = JOBS.filter(j => jobDue(S, j) <= t || S.care[j.id] === t);
+  return l.length ? `<section><h2>Cleaning and checks</h2>${l.map(jobRow).join('')}</section>` : '';
+}
 const arrow = d => `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d === 'l' ? 'M15 5l-7 7 7 7' : 'M9 5l7 7-7 7'}"/></svg>`;
+
+/* ---------- Care ---------- */
+const dueText = (S, j) => { const n = daysBetween(jobDue(S, j), today()); return n > 0 && jobDays(S, j) > 1 && S.care[j.id] ? `Late by ${plural(n, 'day')}` : n >= 0 ? 'Due today' : n === -1 ? 'Due tomorrow' : `Due ${dateText(jobDue(S, j))}`; };
+const every = n => n === 1 ? 'Every day' : `Every ${n} days`;
+function jobSheet(j) {
+  sheet({
+    title: j.name, text: `${j.how}${S.care[j.id] ? ` Last done ${dayName(S.care[j.id]).replace('Today', 'today').replace('Yesterday', 'yesterday')}.` : ''}`,
+    fields: [['n', 'Repeat every how many days', 'number', jobDays(S, j), '', 'inputmode="numeric"']],
+    save(v) { if (!whole(v.n) || !v.n || v.n > 365) return 'Enter 1 to 365 days.'; change(() => { S.cfg.careDays[j.id] = v.n; }, 'Schedule saved'); }
+  });
+}
+function jobRow(j) {
+  const t = today(), did = S.care[j.id] === t;
+  return `<div class="row"><button style="flex:1;min-width:0" ${on(() => jobSheet(j))}><b>${j.name}</b><small>${j.how}<br>${every(jobDays(S, j))}. ${did ? 'Done today' : dueText(S, j)}</small></button>${did ? '<span class="tick done" style="padding:12px 0">Done</span>'
+    : `<button class="tick" ${on(() => change(() => { S.care[j.id] = t; }, `${j.name}: done`))}>Mark done</button>`}</div>`;
+}
+let openTip = -1;
+function vCare() {
+  const t = today(), a = avgRate(S, shift(t, -1), 7), hens = hensOn(S, t), age = ageWeeks(S, t), goal = Math.ceil(hens * .9);
+  const sorted = JOBS.slice().sort((x, y) => jobDue(S, x) < jobDue(S, y) ? -1 : jobDue(S, x) > jobDue(S, y) ? 1 : 0);
+  const ageLine = age === null ? 'Add the hatch date in Setup to see what is normal for their age.' : age < 18 ? `They are ${age} weeks old, so most have not started laying.` : age < 24 ? `They are ${age} weeks old, so the rate should still be climbing.`
+    : age <= 45 ? `They are ${age} weeks old, the best laying age.` : age <= 72 ? `They are ${age} weeks old. The rate slowly falls at this age, to about 80% by week 72.` : `They are ${age} weeks old. Under 80% is normal at this age.`;
+  return `<div class="plain"><h1>Care</h1></div>
+  <section class="hero">${a.rate === null ? `<h2>90% is ${plural(goal, 'egg')} a day</h2>` : `<div class="big num"><b>${pct(a.rate)}</b><span>last 7 days<br>90% is ${plural(goal, 'egg')} a day</span></div>`}<p style="margin-top:12px">${ageLine}</p></section>
+  <section><h2>Cleaning and checks</h2><p class="soft">Tap a job to change how often it repeats.</p>${sorted.map(jobRow).join('')}</section>
+  <section><h2>When laying is below 80%</h2><p class="soft">Go down the list in order. Light, water and heat come first.</p>${GUIDE.map(([h, l], i) => `<details data-i="${i}"${i === openTip ? ' open' : ''}><summary>${h}</summary><ul>${l.map(x => `<li>${x}</li>`).join('')}</ul></details>`).join('')}</section>`;
+}
 
 /* ---------- History ---------- */
 function chart() {
@@ -295,7 +329,7 @@ const setupFields = first => {
     ['sackKg', 'One sack of feed, kg', 'number', c.sackKg], ['sackPrice', `Price per sack, ${esc(c.currency)}`, 'number', c.sackPrice],
     ['jugL', 'Water each time, litres', 'number', c.jugL], ['w0', 'First water', 'time', c.waterTimes[0]],
     ...['Second', 'Third', 'Fourth'].map((n, i) => ['w' + (i + 1), n + ' water', 'time', c.waterTimes[i + 1] || '', i ? '' : 'Leave the ones you do not use empty.']),
-    ['eggTime', 'Egg collecting time', 'time', c.eggTime], ['trayPrice', `You sell a tray of 30 for, ${esc(c.currency)}`, 'number', c.trayPrice || '', 'Leave empty if you do not sell yet.'],
+    ['eggTime', 'Egg collecting time', 'time', c.eggTime], ['careTime', 'Cleaning reminder', 'time', c.careTime], ['trayPrice', `You sell a tray of 30 for, ${esc(c.currency)}`, 'number', c.trayPrice || '', 'Leave empty if you do not sell yet.'],
     ['currency', 'Currency sign', 'text', c.currency, '', 'maxlength="4"']
   ];
 };
@@ -308,13 +342,13 @@ function applySetup(v) {
   if (!meals.length) return 'Enter a feeding time.';
   if (meals.some(m => !(m[1] > 0)) || Math.abs(sum(meals, m => m[1]) - 100) > 0.01) return 'The feeding percentages must add up to 100.';
   if (new Set(meals.map(m => m[0])).size < meals.length || new Set(water).size < water.length) return 'Two feedings or two waters have the same time.';
-  if (!water.length || !v.eggTime) return 'Enter the water and egg times.';
+  if (!water.length || !v.eggTime || !v.careTime) return 'Enter the water, egg and cleaning times.';
   if (!(v.gram > 0) || !(v.sackKg > 0) || !(v.sackPrice >= 0)) return 'Check the feed amount, sack size and price.';
   if (!(v.jugL > 0)) return 'Enter the litres you give each time.';
   if (v.hatch && v.hatch > today()) return 'The hatch date cannot be in the future.';
   if (v.trayPrice < 0) return 'Check the tray price.';
   c.hens += v.hens - hensOn(S, today());
-  Object.assign(c, { hatch: v.hatch, gram: v.gram, sackKg: v.sackKg, sackPrice: v.sackPrice, perCage: v.perCage, jugL: v.jugL, waterTimes: water, eggTime: v.eggTime, trayPrice: v.trayPrice || 0, currency: v.currency || '₱',
+  Object.assign(c, { hatch: v.hatch, gram: v.gram, sackKg: v.sackKg, sackPrice: v.sackPrice, perCage: v.perCage, jugL: v.jugL, waterTimes: water, eggTime: v.eggTime, careTime: v.careTime, trayPrice: v.trayPrice || 0, currency: v.currency || '₱',
     feedTimes: meals.map(m => m[0]), split: meals.map(m => m[1]) });
 }
 const saveSetup = f => {
@@ -331,7 +365,7 @@ function vSetup(first) {
   })}>${first ? 'Start using Coop Log' : 'Save setup'}</button></form>`;
   if (first) return `<div class="plain"><h1>Coop Log</h1><p>Check these numbers, then start. You can change them later in Setup.</p></div><section>${form}</section>`;
   return `<div class="plain"><h1>Setup</h1></div>
-  <section><div class="row"><span><b>Reminders</b><small>Rings at your feeding, water and egg times. It stays quiet if you already saved that job.</small></span><button class="tog" role="switch" aria-checked="${c.remind}" aria-label="Reminders" ${on(() => {
+  <section><div class="row"><span><b>Reminders</b><small>Rings at your feeding, water, egg and cleaning times. It stays quiet if you already saved that job.</small></span><button class="tog" role="switch" aria-checked="${c.remind}" aria-label="Reminders" ${on(() => {
     if (c.remind) change(() => { c.remind = false; }); else if (A) A.askNotify(); else toast('Reminders work in the installed app.');
   })}></button></div>${c.remind && A ? `<button class="btn o" style="margin-top:14px" ${on(() => A.testReminder())}>Send a test reminder</button><button class="btn o" style="margin-top:10px" ${on(() => A.battery())}>Reminders late? Turn off battery saving</button>` : ''}</section>
   <section><h2>Your coop</h2>${form}</section>
@@ -348,12 +382,14 @@ function out(name, type, text) {
 /* ---------- shell ---------- */
 function draw() {
   acts = [];
-  const views = { today: vToday, history: vHistory, money: vMoney, setup: () => vSetup(false) };
+  const views = { today: vToday, care: vCare, history: vHistory, money: vMoney, setup: () => vSetup(false) };
   $('#nav').hidden = !S.ready; $('#nav').style.display = S.ready ? '' : 'none';
   $('#app').innerHTML = S.ready ? views[view]() : vSetup(true);
   $('#nav').innerHTML = Object.keys(views).map(v => `<button ${v === view ? 'aria-current="page"' : ''} ${on(() => { if (v === 'today') day = today(); if (v === 'money') month = today().slice(0, 7); go(v); })}>${v[0].toUpperCase() + v.slice(1)}</button>`).join('');
 }
 function go(v) { view = v; draw(); scrollTo(0, 0); }
+
+document.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.dataset.i) { if (d.open) openTip = Number(d.dataset.i); else if (openTip === Number(d.dataset.i)) openTip = -1; } }, true);
 
 /* called by the phone */
 window.onNotify = ok => { if (ok) change(() => { S.cfg.remind = true; }); else toast('Allow notifications for Coop Log in your phone settings.'); };

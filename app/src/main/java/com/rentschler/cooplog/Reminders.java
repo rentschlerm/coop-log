@@ -21,7 +21,7 @@ import java.util.Locale;
 public class Reminders extends BroadcastReceiver {
     private static final String FIRE = "com.rentschler.cooplog.FIRE";
     private static final String CHANNEL = "chores";
-    private static final int SLOTS = 8;
+    private static final int SLOTS = 10;
 
     static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("coop", Context.MODE_PRIVATE);
@@ -42,16 +42,25 @@ public class Reminders extends BroadcastReceiver {
         if (FIRE.equals(i.getAction())) {
             JSONObject cfg = config(c);
             JSONObject job = job(cfg, i.getIntExtra("slot", 0));
-            if (cfg.optBoolean("on") && job != null && !done(cfg, job.optString("id"))) show(c, i.getIntExtra("slot", 0), job);
+            if (cfg.optBoolean("on") && job != null && !done(cfg, job.optString("id")) && !text(job).isEmpty()) show(c, i.getIntExtra("slot", 0), job);
         }
         scheduleAll(c);
     }
 
-    private static boolean done(JSONObject cfg, String id) {
+    private static String today() {
         Calendar d = Calendar.getInstance();
-        String today = String.format(Locale.US, "%04d-%02d-%02d", d.get(Calendar.YEAR), d.get(Calendar.MONTH) + 1, d.get(Calendar.DAY_OF_MONTH));
+        return String.format(Locale.US, "%04d-%02d-%02d", d.get(Calendar.YEAR), d.get(Calendar.MONTH) + 1, d.get(Calendar.DAY_OF_MONTH));
+    }
+
+    /** Cleaning jobs differ per day, so their text is looked up by date. Empty means nothing is due. */
+    private static String text(JSONObject job) {
+        JSONObject byDate = job.optJSONObject("byDate");
+        return byDate == null ? job.optString("text") : byDate.optString(today());
+    }
+
+    private static boolean done(JSONObject cfg, String id) {
         JSONArray ids = cfg.optJSONArray("done");
-        if (ids == null || !today.equals(cfg.optString("date"))) return false;
+        if (ids == null || !today().equals(cfg.optString("date"))) return false;
         for (int i = 0; i < ids.length(); i++) if (id.equals(ids.optString(i))) return true;
         return false;
     }
@@ -107,7 +116,8 @@ public class Reminders extends BroadcastReceiver {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         nm.notify(slot + 1, b.setSmallIcon(R.drawable.ic_note)
                 .setContentTitle(job.optString("title"))
-                .setContentText(job.optString("text"))
+                .setContentText(text(job))
+                .setStyle(new Notification.BigTextStyle().bigText(text(job)))
                 .setColor(0xFF7D3219)
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setContentIntent(open)

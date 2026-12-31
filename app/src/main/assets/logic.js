@@ -17,9 +17,10 @@ function newState() {
     v: 1, ready: false, nextId: 1,
     cfg: {
       hens: 190, hatch: '', gram: 110, sackKg: 50, sackPrice: 1800, trayPrice: 0, currency: '₱',
-      perCage: 4, jugL: 16, waterTimes: ['06:00', '12:00', '16:00'], feedTimes: ['06:00', '16:00'], split: [60, 40], eggTime: '16:30', remind: false
+      perCage: 4, jugL: 16, waterTimes: ['06:00', '12:00', '16:00'], feedTimes: ['06:00', '16:00'], split: [60, 40], eggTime: '16:30', careTime: '07:00', careDays: {}, remind: false
     },
-    stockAdj: null, vitOut: '', days: {}, flock: [], money: []
+    stockAdj: null, vitOut: '', days: {}, flock: [], money: [],
+    care: {}, careStart: keyOf(new Date())
   };
 }
 const evenSplit = n => n === 1 ? [100] : n === 2 ? [60, 40] : [40, 30, 30];
@@ -109,6 +110,24 @@ function vitamins(S) {
   return { last: d[d.length - 1] || null, lasted: d.length > 1 ? daysBetween(d[d.length - 2], d[d.length - 1]) : null };
 }
 
+/* Cleaning and checks: id, name, what to do, every n days, and how many days after the start it first comes up. */
+const JOBS = [
+  ['drinkers', 'Wash the drinkers', 'Pour out old water and scrub off slime before the first refill.', 1, 0],
+  ['look', 'Look at every cage', 'Check for sick hens, dripping or blocked drinkers, and wet droppings.', 1, 0],
+  ['waste', 'Clear the droppings', 'Scrape everything out, then spread 3 to 5 cm of dry rice hull or sawdust. No lime under live hens.', 3, 0],
+  ['jugs', 'Scrub the water containers', 'Brush the inside, rinse well, and dry them in the sun.', 7, 1],
+  ['feeders', 'Empty and brush the feeders', 'Throw away wet, caked or mouldy feed. Fill only when dry.', 7, 2],
+  ['mites', 'Check for mites and lice', 'Look around the vent of five to ten hens, and at the cage joints at night.', 7, 3],
+  ['dust', 'Sweep webs and dust', 'Clean wires, fans, bulbs and the roof. Look for sharp wire and rat holes.', 30, 5],
+  ['tank', 'Clean the water tank', 'Drain, scrub and rinse it. Keep it covered so birds, leaves and mosquitoes stay out.', 30, 6],
+  ['layers', 'Find hens that do not lay', 'Check the cages that gave few eggs. The Care guide shows what to look for.', 30, 9],
+  ['vet', 'Review vaccines with a vet', 'Ask about the Newcastle booster, and whether a droppings test for worms is needed.', 90, 12]
+].map(([id, name, how, days, first]) => ({ id, name, how, days, first }));
+const jobDays = (S, j) => S.cfg.careDays[j.id] || j.days;
+const jobDue = (S, j) => S.care[j.id] ? shift(S.care[j.id], jobDays(S, j)) : shift(S.careStart, j.first);
+/* Jobs that would be waiting on day k if nothing more is ticked before then. Daily jobs do not need a reminder. */
+const careText = (S, k) => JOBS.filter(j => jobDays(S, j) > 1 && jobDue(S, j) <= k).map(j => j.name).join('. ');
+
 /* What the phone needs to ring the reminders, including what is already done today. */
 function reminders(S, today) {
   const c = S.cfg, day = dayAt(S, today), hens = hensOn(S, today), left = feedDaysLeft(S, today);
@@ -116,6 +135,9 @@ function reminders(S, today) {
   c.waterTimes.forEach((t, i) => list.push({ id: 'water' + i, time: t, title: 'Water for the hens', text: `Bring ${c.jugL} L.` }));
   list.push({ id: 'eggs', time: c.eggTime, title: 'Collect and count the eggs',
     text: left !== null && left < 2 ? 'Feed is running low too. Buy a sack soon.' : 'Write down the count while you are there.' });
+  const byDate = {};
+  for (let i = 0; i < 30; i++) { const k = shift(today, i), x = careText(S, k); if (x) byDate[k] = x + '.'; }
+  list.push({ id: 'care', time: c.careTime, title: 'Coop cleaning and checks', text: '', byDate });
   const done = day.feed.filter(f => f.slot >= 0).map(f => 'feed' + f.slot);
   day.water.forEach(w => { if (w.slot >= 0) done.push('water' + w.slot); });
   if (day.eggs.length) done.push('eggs');
@@ -144,11 +166,17 @@ function restore(text) {
   for (const k in S.cfg) {
     const v = o.cfg[k];
     if (k === 'feedTimes' || k === 'waterTimes') { const l = (Array.isArray(v) ? v : []).filter(t => T.test(t)).slice(0, k === 'feedTimes' ? 3 : 4); if (l.length) S.cfg[k] = l; }
-    else if (k === 'split') continue;
+    else if (k === 'split' || k === 'careDays') continue;
     else if (typeof v === typeof S.cfg[k] && (typeof v !== 'number' || (Number.isFinite(v) && v >= 0))) S.cfg[k] = v;
   }
   if (!D.test(S.cfg.hatch)) S.cfg.hatch = '';
-  S.cfg.eggTime = tm(S.cfg.eggTime);
+  S.cfg.eggTime = tm(S.cfg.eggTime); S.cfg.careTime = tm(S.cfg.careTime);
+  JOBS.forEach(j => {
+    const n = (o.cfg.careDays || {})[j.id], d = (o.care || {})[j.id];
+    if (Number.isInteger(n) && n > 0 && n <= 365) S.cfg.careDays[j.id] = n;
+    if (D.test(d)) S.care[j.id] = d;
+  });
+  if (D.test(o.careStart)) S.careStart = o.careStart;
   if (!S.cfg.perCage) S.cfg.perCage = 4;
   const n = S.cfg.feedTimes.length, sp = o.cfg.split;
   S.cfg.split = Array.isArray(sp) && sp.length === n && sp.every(x => Number.isFinite(x) && x > 0) && Math.abs(sum(sp, x => x) - 100) < 0.01 ? sp.slice() : evenSplit(n);

@@ -32,7 +32,7 @@ import java.util.List;
 public class MainActivity extends Activity {
     private static final String BASE = "https://appassets.androidplatform.net/assets/";
     private static final String HOME = BASE + "index.html";
-    private static final List<String> FILES = Arrays.asList("index.html", "fonts.css", "logic.js", "app.js");
+    private static final List<String> FILES = Arrays.asList("index.html", "fonts.css", "logic.js", "guide.js", "app.js");
     private static final String NOTIFY = "android.permission.POST_NOTIFICATIONS";
 
     private static final int SAVE = 2, OPEN = 3;

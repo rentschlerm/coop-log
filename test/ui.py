@@ -61,7 +61,7 @@ with sync_playwright() as p:
     g.clock.run_for(6000); shot('money', True)
     g.click('nav >> text=History'); assert '<b>afternoon' in g.inner_text('#app'); shot('history', True)
     # setup: correcting the count, reminders, files
-    g.click('nav >> text=Setup'); g.click('[role=switch]'); g.clock.run_for(50); assert ev('cfg.on') and [r['time'] for r in ev('cfg.list')] == ['06:00', '16:00', '06:00', '12:00', '16:00', '16:30']
+    g.click('nav >> text=Setup'); g.click('[role=switch]'); g.clock.run_for(50); assert ev('cfg.on') and [r['time'] for r in ev('cfg.list')] == ['06:00', '16:00', '06:00', '12:00', '16:00', '16:30', '07:00']
     g.fill('[name=s0]', '70'); g.click('text=Save setup'); assert 'add up to 100' in g.inner_text('form .err'); g.fill('[name=s0]', '60')
     g.fill('[name=hens]', '188'); g.fill('[name=hatch]', '2026-08-13'); g.click('text=Save setup'); assert ev('hensOn(S,today())') == 188 and ev('ageWeeks(S,today())') == 20
     g.clock.run_for(6000); shot('setup', True)
@@ -70,6 +70,16 @@ with sync_playwright() as p:
     before = ev('[stockKg(S),eggsOnHand(S,today()),Object.keys(S.days).length,S.money.length]')
     ev('S=newState()'); ev('t=>onFile(t)', back); g.click('dialog [type=submit]'); assert ev('[stockKg(S),eggsOnHand(S,today()),Object.keys(S.days).length,S.money.length]') == before
     ev("onFile('{}')"); assert 'not a Coop Log' in g.inner_text('#toast')
+    # cleaning schedule
+    assert ev("JOBS.filter(j=>jobDue(S,j)<=today()).map(j=>j.id)") == ['drinkers', 'look', 'waste']
+    g.click('nav >> text=Care'); g.clock.run_for(6000); shot('care', True)
+    by = lambda: ev("cfg.list.find(r=>r.id==='care').byDate")
+    assert by()['2026-12-31'] == 'Clear the droppings.'
+    g.click('.row:has-text("Clear the droppings") .tick'); d = by()
+    assert '2026-12-31' not in d and d['2027-01-01'] == 'Scrub the water containers.' and 'Clear the droppings' in d['2027-01-03'] and 'droppings' not in d['2027-01-02']
+    g.click('text=Clear the droppings'); g.fill('[name=n]', '2'); g.click('dialog [type=submit]'); assert ev("jobDue(S,JOBS[2])") == '2027-01-02'
+    g.click('summary >> nth=1'); g.clock.run_for(50); g.click('.row:has-text("Wash the drinkers") .tick'); assert g.locator('details[open]').count() == 1; g.clock.run_for(6000); shot('guide', True)
+    assert ev("(()=>{const r=restore(JSON.stringify(S));return [r.care,r.cfg.careDays,r.careStart]})()") == ev("[S.care,S.cfg.careDays,S.careStart]")
     # tomorrow: a fresh day, records kept after a restart
     g.click('nav >> text=Today'); g.clock.set_system_time(T0 + timedelta(hours=10)); ev('onShow()'); assert ev('day') == '2027-01-01' and ev('cfg.done') == []
     g.reload(); assert ev("eggsOn(S,'2026-12-31')") == 148
@@ -84,7 +94,7 @@ with sync_playwright() as p:
     assert r == [5, 50], r
     for w in (320, 390):
         g.set_viewport_size({'width': w, 'height': 640})
-        for v in ('today', 'history', 'money', 'setup'):
+        for v in ('today', 'care', 'history', 'money', 'setup'):
             ev(f"go('{v}')"); assert ev('document.documentElement.scrollWidth') <= w, (w, v)
     assert not errs, errs
     print('all good')
